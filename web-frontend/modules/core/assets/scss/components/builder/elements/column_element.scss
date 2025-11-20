@@ -1,9 +1,17 @@
 .column-element {
   display: flex;
   width: 100%;
-  justify-content: space-between;
-  gap: var(--space-between-columns);
   align-items: stretch;
+
+  &--auto {
+    display: grid;
+    grid-auto-flow: column;
+  }
+
+  &--flexi,
+  &--manual {
+    display: flex;
+  }
 }
 
 .column-element__column {
@@ -12,10 +20,6 @@
   flex-direction: column;
   justify-content: var(--alignment);
   width: var(--column-width);
-}
-
-.column-element__element {
-  width: 100%;
 }
 
 .column-element__column > .add-element-zone {
