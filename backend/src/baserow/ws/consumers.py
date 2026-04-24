@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Optional
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
-from baserow.ws.registries import PageType, page_registry
+from baserow.ws.registries import PageType, page_registry, staleness_check_registry
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractUser
@@ -156,7 +156,17 @@ class CoreConsumer(AsyncJsonWebsocketConsumer):
     async def receive_json(self, content, **parameters):
         """
         Processes incoming messages.
-        """
+        """        
+        msg_type = content.get("type", "")
+
+        if msg_type == "ping":
+            await self.send_json({"type": "pong"})
+            return
+
+        if msg_type.startswith("check_") and msg_type.endswith("_staleness"):
+            scope = msg_type.removeprefix("check_").removesuffix("_staleness")
+            await self._check_staleness(scope, content)
+            return
 
         if "page" in content:
             await self._add_page_scope(content)
@@ -329,6 +339,76 @@ class CoreConsumer(AsyncJsonWebsocketConsumer):
                         **page_scope.page_parameters,
                     }
                     await self._remove_page_scope(content, send_confirmation=True)
+
+    async def _check_staleness(self, scope: str, content: dict):
+        result_type = f"{scope}_staleness_result"
+
+        try:
+            checker = staleness_check_registry.get(scope)
+        except staleness_check_registry.does_not_exist_exception_class:
+            await self.send_json(
+                {
+                    "type": result_type,
+                    "error": f"Unknown scope: {scope}",
+                    "stale": False,
+                }
+            )
+            return
+
+        missing = [f for f in checker.get_required_fields() if content.get(f) is None]
+        if missing:
+            await self.send_json(
+                {
+                    "type": result_type,
+                    "error": f"Required fields missing: {missing}",
+                    "stale": False,
+                }
+            )
+            return
+
+        errors, coerced = checker.validate_and_coerce_fields(content)
+        if errors:
+            await self.send_json(
+                {
+                    "type": result_type,
+                    "error": f"Validation failed: {errors}",
+                    "stale": False,
+                }
+            )
+            return
+
+        user = self.scope.get("user")
+        if not user:
+            await self.send_json(
+                {
+                    "type": result_type,
+                    "error": "Authentication required",
+                    "stale": False,
+                }
+            )
+            return
+
+        is_authorized = await database_sync_to_async(checker.is_authorized)(
+            user, coerced
+        )
+        # Silent drop: avoids revealing resource existence to non-members.
+        if not is_authorized:
+            return
+
+        last_version = coerced["last_version"]
+        current_version = await database_sync_to_async(checker.get_version)(coerced)
+        # Stale when:
+        # - server version exists and differs from client's last known version
+        #   (covers both ahead and behind, e.g. after cache flush + re-bump), OR
+        # - server version expired (cache TTL) but client had a version — data
+        #   definitely changed during the gap, so treat as stale.
+        stale = (current_version is not None and current_version != last_version) or (
+            current_version is None and last_version > 0
+        )
+
+        await self.send_json(
+            {"type": result_type, "stale": stale, "version": current_version}
+        )
 
     # Event handlers
 

@@ -1,6 +1,15 @@
 import { isSecureURL } from '@baserow/modules/core/utils/string'
 import { logoutAndRedirectToLogin } from '@baserow/modules/core/utils/auth'
+import { stalenessRegistry } from '@baserow/modules/core/stalenessRegistry'
+import { WorkspaceChangeHandler } from '@baserow/modules/core/stalenessHandlers/workspaceHandler'
 import { useRuntimeConfig } from '#imports'
+
+const RECONNECT_BASE_DELAY = 1000
+const RECONNECT_MAX_DELAY = 30000
+const RECONNECT_MAX_ATTEMPTS = 10
+const RECONNECT_JITTER = 1000
+const HEARTBEAT_INTERVAL = 30000
+const HEARTBEAT_TIMEOUT = 10000
 
 export class RealTimeHandler {
   constructor(context) {
@@ -16,7 +25,45 @@ export class RealTimeHandler {
     this.subscribedToPages = true
     this.lastToken = null
     this.authenticationSuccess = true
+    this.heartbeatInterval = null
+    this.heartbeatTimeout = null
+    this.unloading = false
+    this.stalenessRegistry = stalenessRegistry
+    this.stalenessRegistry.register(new WorkspaceChangeHandler())
     this.registerCoreEvents()
+
+    this._onPageHide = () => {
+      this.unloading = true
+    }
+    this._onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        this.unloading = false
+      }
+      if (
+        document.visibilityState === 'visible' &&
+        !this.connected &&
+        this.reconnect
+      ) {
+        clearTimeout(this.reconnectTimeout)
+        this.connect(true, this.anonymous)
+      }
+      if (document.visibilityState === 'visible' && this.connected) {
+        this.startHeartbeat()
+      } else if (document.visibilityState === 'hidden') {
+        this.stopHeartbeat()
+      }
+    }
+
+    if (import.meta.client) {
+      window.addEventListener('beforeunload', this._onPageHide)
+      window.addEventListener('pagehide', this._onPageHide)
+      document.addEventListener('visibilitychange', this._onVisibilityChange)
+      this.context.store.subscribe((mutation) => {
+        if (mutation.type === 'workspace/SET_SELECTED') {
+          this._checkStaleness(this.context.store)
+        }
+      })
+    }
   }
 
   /**
@@ -34,17 +81,22 @@ export class RealTimeHandler {
     const jwtToken = this.context.store.getters['auth/token']
     const token = anonymous ? jwtToken || 'anonymous' : jwtToken
 
-    // If the user is already connected to the web socket, we don't have to do
-    // anything.
-    if (this.connected) {
+    if (
+      this.socket &&
+      (this.socket.readyState === WebSocket.CONNECTING ||
+        this.socket.readyState === WebSocket.OPEN)
+    ) {
       return
     }
 
-    // Stop connecting if we have already tried more than 10 times, if we do not have
-    // an authentication token or if the server has already responded with a failed
-    // authentication error and the token has not changed.
+    this.stopHeartbeat()
+    if (this.socket) {
+      this.socket.onclose = null
+      this.socket = null
+    }
+
     if (
-      this.attempts > 10 ||
+      this.attempts > RECONNECT_MAX_ATTEMPTS ||
       token === null ||
       (!this.authenticationSuccess && token === this.lastToken)
     ) {
@@ -64,15 +116,17 @@ export class RealTimeHandler {
 
     this.socket = new WebSocket(`${url}?jwt_token=${token}`)
     this.socket.onopen = () => {
-      this.context.store.dispatch('toast/setConnecting', false)
       this.connected = true
       this.attempts = 0
 
-      // If the client needs to be subscribed to a page we can do that directly
-      // after connecting.
+      this.context.store.dispatch('toast/setFailedConnecting', false)
+      this.context.store.dispatch('toast/setReconnecting', false)
+
       if (!this.subscribedToPages) {
         this.subscribeToPages()
       }
+
+      this.startHeartbeat()
     }
 
     /**
@@ -98,11 +152,6 @@ export class RealTimeHandler {
       }
     }
 
-    /**
-     * When the connection closes we want to reconnect immediately because we don't
-     * want to miss any important real time updates. After the first attempt we want to
-     * delay retry with 5 seconds.
-     */
     this.socket.onclose = () => {
       this.connected = false
       // By default the user not subscribed to a page a.k.a `null`, so if the current
@@ -112,25 +161,24 @@ export class RealTimeHandler {
     }
   }
 
-  /**
-   * If reconnecting is enabled then a timeout is created that will try to connect
-   * to the backend one more time.
-   */
   delayedReconnect() {
-    if (!this.reconnect) {
+    if (!this.reconnect || this.unloading) {
       return
     }
 
+    this.stopHeartbeat()
     this.attempts++
-    this.context.store.dispatch('toast/setConnecting', true)
+    this.context.store.dispatch('toast/setReconnecting', true)
 
-    this.reconnectTimeout = setTimeout(
-      () => {
-        this.connect(true, this.anonymous)
-      },
-      // After the first try, we want to try again every 5 seconds.
-      this.attempts > 1 ? 5000 : 0
+    const delay = Math.min(
+      RECONNECT_BASE_DELAY * Math.pow(2, this.attempts - 1) +
+        Math.floor(Math.random() * RECONNECT_JITTER),
+      RECONNECT_MAX_DELAY
     )
+
+    this.reconnectTimeout = setTimeout(() => {
+      this.connect(true, this.anonymous)
+    }, delay)
   }
 
   /**
@@ -218,12 +266,67 @@ export class RealTimeHandler {
       this.socket.close()
     }
 
-    this.context.store.dispatch('toast/setConnecting', false)
+    this.stopHeartbeat()
     this.context.store.dispatch('toast/setFailedConnecting', false)
+    this.context.store.dispatch('toast/setReconnecting', false)
+    this.context.store.dispatch('toast/setWorkspaceStale', false)
     clearTimeout(this.reconnectTimeout)
     this.reconnect = false
     this.attempts = 0
     this.connected = false
+    this.stalenessRegistry.reset()
+  }
+
+  startHeartbeat() {
+    this.stopHeartbeat()
+    this.heartbeatInterval = setInterval(() => {
+      if (
+        this.connected &&
+        this.socket &&
+        this.socket.readyState === WebSocket.OPEN
+      ) {
+        this.socket.send(JSON.stringify({ type: 'ping' }))
+        this.heartbeatTimeout = setTimeout(() => {
+          this.socket.close()
+        }, HEARTBEAT_TIMEOUT)
+      }
+    }, HEARTBEAT_INTERVAL)
+  }
+
+  stopHeartbeat() {
+    clearInterval(this.heartbeatInterval)
+    clearTimeout(this.heartbeatTimeout)
+    this.heartbeatInterval = null
+    this.heartbeatTimeout = null
+  }
+
+  _checkStaleness(store) {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      return
+    }
+    const payloads = this.stalenessRegistry.getCheckPayloads(store)
+    for (const payload of payloads) {
+      const { scope, ...scopeData } = payload
+      this.socket.send(
+        JSON.stringify({
+          type: `check_${scope}_staleness`,
+          ...scopeData,
+        })
+      )
+    }
+  }
+
+  _registerStalenessResultHandler(scopeType) {
+    this.registerEvent(
+      `${scopeType}_staleness_result`,
+      ({ store }, data) => {
+        if (data.stale) {
+          this.stalenessRegistry.handleStale(store, scopeType, data)
+        } else {
+          this.stalenessRegistry.handleNotStale(store, scopeType, data)
+        }
+      }
+    )
   }
 
   /**
@@ -244,12 +347,18 @@ export class RealTimeHandler {
     // auth store. Every AJAX request will include the web socket id as header, this
     // way the backend knows that this client does not has to receive the event
     // because we already know about the change.
+    this.registerEvent('pong', () => {
+      clearTimeout(this.heartbeatTimeout)
+    })
+
     this.registerEvent('authentication', ({ store }, data) => {
       store.dispatch('auth/setWebSocketId', data.web_socket_id)
 
-      // Store if the authentication was successful in order to prevent retries that
-      // will fail.
       this.authenticationSuccess = data.success
+
+      if (data.success) {
+        this._checkStaleness(store)
+      }
     })
 
     this.registerEvent('user_data_updated', ({ store }, data) => {
@@ -424,6 +533,10 @@ export class RealTimeHandler {
       this.reconnect = false
       logoutAndRedirectToLogin(this.context.app.router, store, false, true)
     })
+
+    for (const scopeType of Object.keys(this.stalenessRegistry.handlers)) {
+      this._registerStalenessResultHandler(scopeType)
+    }
 
     this.registerEvent('job_started', ({ store }, data) => {
       try {

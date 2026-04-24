@@ -443,12 +443,18 @@
   },
   "connectingToast": {
     "title": "Reconnecting",
-    "content": "Trying to reestablish real-time updates."
+    "content": "Attempting to restore connection..."
   },
   "failedConnectingToast": {
     "title": "Failed",
     "content": "Real-time updates could not be reestablished. Please refresh to continue.",
     "action": "Refresh page"
+  },
+  "workspaceStaleToast": {
+    "title": "Data may be outdated",
+    "content": "Changes were made while you were disconnected. Refresh to see the latest data.",
+    "action": "Refresh data",
+    "dismiss": "Dismiss"
   },
   "authorizationErrorToast": {
     "title": "Authorization error",

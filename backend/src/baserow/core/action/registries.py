@@ -155,6 +155,7 @@ class ActionType(
     type: str = NotImplemented
     description: ActionTypeDescription = ActionTypeDescription()
     analytics_params = []
+    staleness_scopes: list[str] | None = None
 
     @dataclasses.dataclass
     class Params:

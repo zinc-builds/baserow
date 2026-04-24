@@ -1,7 +1,64 @@
+from abc import ABC, abstractmethod
 from typing import Optional
 
+from baserow.config.settings.utils import try_int
 from baserow.core.registry import Instance, Registry
 from baserow.ws.tasks import broadcast_many_to_channel_group, broadcast_to_channel_group
+
+
+class StalenessCheckType(Instance, ABC):
+    """
+    A staleness check type determines whether data of a particular scope has
+    changed since a given version. Subclasses implement authorization and
+    version retrieval for their scope (workspace, table, etc.).
+    """
+
+    @abstractmethod
+    def is_authorized(self, user, content: dict) -> bool:
+        """
+        Return True if the user is allowed to check staleness for the
+        resource identified in content.
+        """
+
+    @abstractmethod
+    def get_version(self, content: dict) -> Optional[int]:
+        """
+        Return the current version counter for the resource identified
+        in content, or None if no version is recorded.
+        """
+
+    def get_required_fields(self) -> list[str]:
+        """
+        Return the list of field names that must be present in the content
+        payload for this check type. The base implementation includes
+        ``last_version`` which is required by all staleness checks.
+        """
+
+        return ["last_version"]
+
+    def validate_and_coerce_fields(self, content: dict) -> tuple[list[str], dict]:
+        """
+        Validate and coerce the fields in ``content``. Returns a tuple of
+        ``(errors, coerced)`` where ``coerced`` is a dict of parsed values
+        that downstream methods (``is_authorized``, ``get_version``) should
+        use instead of reading from ``content`` directly.
+        """
+
+        errors = []
+        coerced = {}
+        last_version = try_int(content.get("last_version"))
+        if last_version is None:
+            errors.append("last_version must be an integer")
+        else:
+            coerced["last_version"] = last_version
+        return errors, coerced
+
+
+class StalenessCheckRegistry(Registry):
+    name = "staleness_check"
+
+
+staleness_check_registry = StalenessCheckRegistry()
 
 
 class PageType(Instance):

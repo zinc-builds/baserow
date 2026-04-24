@@ -1,6 +1,26 @@
 from typing import Any, Dict, Iterable, List, Optional
 
+from django.core.cache import caches
+
 from baserow.config.celery import app
+
+RESOURCE_CHANGED_KEY_PREFIX = "resource_changed"
+RESOURCE_CHANGED_TTL = 60 * 60 * 24 * 3  # 3 days
+
+
+def bump_resource_changed(resource_type: str, resource_id: int) -> int:
+    cache = caches["default"]
+    key = f"{RESOURCE_CHANGED_KEY_PREFIX}:{resource_type}:{resource_id}"
+    cache.add(key, 0, timeout=RESOURCE_CHANGED_TTL)
+    new_version = cache.incr(key)
+    cache.touch(key, RESOURCE_CHANGED_TTL)
+    return new_version
+
+
+def get_resource_version(resource_type: str, resource_id: int) -> int | None:
+    cache = caches["default"]
+    key = f"{RESOURCE_CHANGED_KEY_PREFIX}:{resource_type}:{resource_id}"
+    return cache.get(key)
 
 
 @app.task(bind=True)

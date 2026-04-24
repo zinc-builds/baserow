@@ -7,6 +7,7 @@ from baserow.config.asgi import application
 from baserow.ws.auth import ANONYMOUS_USER_TOKEN
 from baserow.ws.consumers import CoreConsumer, PageContext, PageScope, SubscribedPages
 from baserow.ws.registries import PageType, page_registry
+from baserow.ws.tasks import bump_resource_changed, get_resource_version
 
 
 class AcceptingTestPageType(PageType):
@@ -457,3 +458,308 @@ async def test_core_consumer_broadcast_to_group(
         mock_send_json.assert_called_once_with(event["payload"])
     else:
         mock_send_json.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.websockets
+async def test_core_consumer_ping_pong(data_fixture):
+    user, token = data_fixture.create_user_and_token()
+    communicator = WebsocketCommunicator(
+        application,
+        f"ws/core/?jwt_token={token}",
+        headers=[(b"origin", b"http://localhost")],
+    )
+    connected, _ = await communicator.connect()
+    assert connected is True
+
+    # Consume authentication message
+    await communicator.receive_json_from()
+
+    await communicator.send_json_to({"type": "ping"})
+    response = await communicator.receive_json_from(timeout=1)
+    assert response["type"] == "pong"
+
+    await communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.websockets
+async def test_core_consumer_workspace_staleness_stale(data_fixture):
+    user, token = data_fixture.create_user_and_token()
+    workspace = data_fixture.create_workspace(user=user)
+    communicator = WebsocketCommunicator(
+        application,
+        f"ws/core/?jwt_token={token}",
+        headers=[(b"origin", b"http://localhost")],
+    )
+    connected, _ = await communicator.connect()
+    assert connected is True
+    await communicator.receive_json_from()
+
+    bump_resource_changed("workspace", workspace.id)
+
+    await communicator.send_json_to(
+        {
+            "type": "check_workspace_staleness",
+            "workspace_id": workspace.id,
+            "last_version": 0,
+        }
+    )
+    response = await communicator.receive_json_from(timeout=1)
+    assert response["type"] == "workspace_staleness_result"
+    assert response["stale"] is True
+    assert response["version"] >= 1
+
+    await communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.websockets
+async def test_core_consumer_workspace_staleness_not_stale(data_fixture):
+    user, token = data_fixture.create_user_and_token()
+    workspace = data_fixture.create_workspace(user=user)
+    communicator = WebsocketCommunicator(
+        application,
+        f"ws/core/?jwt_token={token}",
+        headers=[(b"origin", b"http://localhost")],
+    )
+    connected, _ = await communicator.connect()
+    assert connected is True
+    await communicator.receive_json_from()
+
+    current_version = bump_resource_changed("workspace", workspace.id)
+
+    await communicator.send_json_to(
+        {
+            "type": "check_workspace_staleness",
+            "workspace_id": workspace.id,
+            "last_version": current_version,
+        }
+    )
+    response = await communicator.receive_json_from(timeout=1)
+    assert response["type"] == "workspace_staleness_result"
+    assert response["stale"] is False
+    assert response["version"] == current_version
+
+    await communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.websockets
+async def test_core_consumer_workspace_staleness_no_changes(data_fixture):
+    user, token = data_fixture.create_user_and_token()
+    workspace = data_fixture.create_workspace(user=user)
+    communicator = WebsocketCommunicator(
+        application,
+        f"ws/core/?jwt_token={token}",
+        headers=[(b"origin", b"http://localhost")],
+    )
+    connected, _ = await communicator.connect()
+    assert connected is True
+    await communicator.receive_json_from()
+
+    await communicator.send_json_to(
+        {
+            "type": "check_workspace_staleness",
+            "workspace_id": workspace.id,
+            "last_version": 0,
+        }
+    )
+    response = await communicator.receive_json_from(timeout=1)
+    assert response["type"] == "workspace_staleness_result"
+    assert response["stale"] is False
+    assert response["version"] is None
+
+    await communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.websockets
+async def test_core_consumer_workspace_staleness_cache_expired(data_fixture):
+    user, token = data_fixture.create_user_and_token()
+    workspace = data_fixture.create_workspace(user=user)
+    communicator = WebsocketCommunicator(
+        application,
+        f"ws/core/?jwt_token={token}",
+        headers=[(b"origin", b"http://localhost")],
+    )
+    connected, _ = await communicator.connect()
+    assert connected is True
+    await communicator.receive_json_from()
+
+    # No bump — cache key doesn't exist — but client claims last_version=5
+    await communicator.send_json_to(
+        {
+            "type": "check_workspace_staleness",
+            "workspace_id": workspace.id,
+            "last_version": 5,
+        }
+    )
+    response = await communicator.receive_json_from(timeout=1)
+    assert response["type"] == "workspace_staleness_result"
+    assert response["stale"] is True
+    assert response["version"] is None
+
+    await communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.websockets
+async def test_core_consumer_workspace_staleness_non_member(data_fixture):
+    user, token = data_fixture.create_user_and_token()
+    other_workspace = data_fixture.create_workspace()
+    communicator = WebsocketCommunicator(
+        application,
+        f"ws/core/?jwt_token={token}",
+        headers=[(b"origin", b"http://localhost")],
+    )
+    connected, _ = await communicator.connect()
+    assert connected is True
+    await communicator.receive_json_from()
+
+    bump_resource_changed("workspace", other_workspace.id)
+
+    await communicator.send_json_to(
+        {
+            "type": "check_workspace_staleness",
+            "workspace_id": other_workspace.id,
+            "last_version": 0,
+        }
+    )
+    # Non-member should get no response — verify by timeout
+    assert await communicator.receive_nothing(timeout=0.5)
+
+    await communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.websockets
+async def test_core_consumer_workspace_staleness_malformed(data_fixture):
+    user, token = data_fixture.create_user_and_token()
+    communicator = WebsocketCommunicator(
+        application,
+        f"ws/core/?jwt_token={token}",
+        headers=[(b"origin", b"http://localhost")],
+    )
+    connected, _ = await communicator.connect()
+    assert connected is True
+    await communicator.receive_json_from()
+
+    await communicator.send_json_to(
+        {
+            "type": "check_workspace_staleness",
+        }
+    )
+    response = await communicator.receive_json_from(timeout=1)
+    assert response["type"] == "workspace_staleness_result"
+    assert response["stale"] is False
+    assert "error" in response
+
+    await communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.websockets
+async def test_core_consumer_staleness_unknown_scope(data_fixture):
+    user, token = data_fixture.create_user_and_token()
+    communicator = WebsocketCommunicator(
+        application,
+        f"ws/core/?jwt_token={token}",
+        headers=[(b"origin", b"http://localhost")],
+    )
+    connected, _ = await communicator.connect()
+    assert connected is True
+    await communicator.receive_json_from()
+
+    await communicator.send_json_to(
+        {
+            "type": "check_nonexistent_staleness",
+            "last_version": 0,
+        }
+    )
+    response = await communicator.receive_json_from(timeout=1)
+    assert response["type"] == "nonexistent_staleness_result"
+    assert response["stale"] is False
+    assert "error" in response
+
+    await communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.websockets
+async def test_core_consumer_workspace_staleness_invalid_workspace_id(data_fixture):
+    user, token = data_fixture.create_user_and_token()
+    communicator = WebsocketCommunicator(
+        application,
+        f"ws/core/?jwt_token={token}",
+        headers=[(b"origin", b"http://localhost")],
+    )
+    connected, _ = await communicator.connect()
+    assert connected is True
+    await communicator.receive_json_from()
+
+    await communicator.send_json_to(
+        {
+            "type": "check_workspace_staleness",
+            "workspace_id": "abc",
+            "last_version": 0,
+        }
+    )
+    response = await communicator.receive_json_from(timeout=1)
+    assert response["type"] == "workspace_staleness_result"
+    assert response["stale"] is False
+    assert "error" in response
+
+    await communicator.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.websockets
+async def test_core_consumer_workspace_staleness_invalid_last_version(data_fixture):
+    user, token = data_fixture.create_user_and_token()
+    workspace = data_fixture.create_workspace(user=user)
+    communicator = WebsocketCommunicator(
+        application,
+        f"ws/core/?jwt_token={token}",
+        headers=[(b"origin", b"http://localhost")],
+    )
+    connected, _ = await communicator.connect()
+    assert connected is True
+    await communicator.receive_json_from()
+
+    await communicator.send_json_to(
+        {
+            "type": "check_workspace_staleness",
+            "workspace_id": workspace.id,
+            "last_version": "abc",
+        }
+    )
+    response = await communicator.receive_json_from(timeout=1)
+    assert response["type"] == "workspace_staleness_result"
+    assert response["stale"] is False
+    assert "error" in response
+
+    await communicator.disconnect()
+
+
+def test_bump_and_get_resource_version():
+    workspace_id = 99999
+    assert get_resource_version("workspace", workspace_id) is None
+
+    v1 = bump_resource_changed("workspace", workspace_id)
+    assert v1 >= 1
+    assert get_resource_version("workspace", workspace_id) == v1
+
+    v2 = bump_resource_changed("workspace", workspace_id)
+    assert v2 == v1 + 1
+    assert get_resource_version("workspace", workspace_id) == v2
