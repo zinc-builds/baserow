@@ -3107,8 +3107,15 @@ class BaserowIndex(BaserowFunctionDefinition):
         args: List["WrappedExpressionWithMetadata"],
         context: BaserowExpressionContext,
     ) -> "WrappedExpressionWithMetadata":
-        mode = _unwrap_literal_value(args[2].expression) or "text"
-        value_sql = _unwrap_literal_value(args[3].expression) or "{elem} ->> 'value'"
+        # `type_function_given_valid_args` augments 2-arg calls with mode + sql
+        # template literals derived from the array sub-type. If a call reaches
+        # this point without the augmentation, fall back to the generic
+        # text-based extraction so we don't raise IndexError.
+        mode = "text"
+        value_sql = "{elem} ->> 'value'"
+        if len(args) >= 4:
+            mode = _unwrap_literal_value(args[2].expression) or mode
+            value_sql = _unwrap_literal_value(args[3].expression) or value_sql
         safe_index = handle_arg_being_nan(
             args[1].expression,
             Value(None, output_field=fields.IntegerField()),
