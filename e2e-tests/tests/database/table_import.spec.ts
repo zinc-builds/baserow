@@ -135,9 +135,9 @@ test.describe("Table import job restore after reload", () => {
     ).toBeVisible({ timeout: 10000 });
 
     // A progress bar or cancel button should be visible (job still running)
-    const cancelButton = modalAfterReload.getByRole("button", {
-      name: "Cancel",
-    });
+    const cancelButton = modalAfterReload.locator(
+      ".modal-progress__cancel-button"
+    );
     await expect(cancelButton).toBeVisible({ timeout: 5000 });
 
     // Click cancel and verify the job is cancelled
@@ -145,6 +145,38 @@ test.describe("Table import job restore after reload", () => {
 
     // The cancel button should disappear (job is no longer running)
     await expect(cancelButton).toBeHidden({ timeout: 15000 });
+  });
+
+  test("Create empty table with a given name", async ({
+    page,
+    workspacePage,
+  }) => {
+    await createDatabase(
+      workspacePage.user,
+      "EmptyTableDb",
+      workspacePage.workspace
+    );
+    await workspacePage.goto();
+    await page.getByTitle("EmptyTableDb").click();
+
+    await page.getByText("New table").click();
+
+    const modal = page
+      .locator(".modal__box:not(.modal__box--full-screen)")
+      .filter({ hasText: "Create new table" });
+    await expect(modal).toBeVisible();
+
+    // "Start with a new table" is the default selection — no importer needed,
+    // so the only text input on screen is the Name field.
+    const tableName = "Empty Table";
+    await modal.getByRole("textbox").first().fill(tableName);
+
+    await modal.getByRole("button", { name: "Add table" }).click();
+
+    // The user is redirected to the newly-created table — its name appears
+    // in the sidebar and the URL points at /database/.../table/...
+    await expect(page.getByTitle(tableName)).toBeVisible({ timeout: 15000 });
+    await expect(page).toHaveURL(/\/database\/\d+\/table\/\d+/);
   });
 
   test("CSV import into existing table restores running job after reload", async ({
@@ -255,9 +287,9 @@ test.describe("Table import job restore after reload", () => {
     await expect(modalAfterReload).toBeVisible();
 
     // The cancel button should be visible (meaning the running job was restored)
-    const cancelButton = modalAfterReload.getByRole("button", {
-      name: "Cancel",
-    });
+    const cancelButton = modalAfterReload.locator(
+      ".modal-progress__cancel-button"
+    );
     await expect(cancelButton).toBeVisible({ timeout: 10000 });
 
     // Cancel and verify the job stops
