@@ -672,6 +672,10 @@ export default {
     row: {
       deep: true,
       handler(newRow, prevRow) {
+        // Ignore global row navigation in scoped environments to prevent duplicate modals.
+        if (this.storePrefix !== '') {
+          return
+        }
         if (this.$refs.rowEditModal) {
           if (
             (prevRow === null && newRow !== null) ||

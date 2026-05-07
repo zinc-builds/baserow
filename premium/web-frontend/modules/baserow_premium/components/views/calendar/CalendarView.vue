@@ -202,6 +202,10 @@ export default {
     row: {
       deep: true,
       handler(row, oldRow) {
+        // Ignore global row navigation in scoped environments to prevent duplicate modals.
+        if (this.storePrefix !== '') {
+          return
+        }
         if (this.$refs.rowEditModal) {
           if (
             (oldRow === null && row !== null) ||
