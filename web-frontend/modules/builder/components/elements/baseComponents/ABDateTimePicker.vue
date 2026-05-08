@@ -1,5 +1,9 @@
 <template>
-  <div ref="wrapper" class="ab-datetime-picker__wrapper">
+  <div
+    ref="wrapper"
+    class="ab-datetime-picker__wrapper"
+    :class="{ 'ab-datetime-picker__wrapper--with-time': includeTime }"
+  >
     <ABIcon
       class="ab-datetime-picker__icon"
       icon="iconoir-calendar"
@@ -26,7 +30,7 @@
       @keydown.enter.prevent="$event.target.blur()"
       @blur="handleTimeBlur($event)"
     />
-    <div class="flex-grow-1" />
+    <div v-if="includeTime" class="flex-grow-1" />
     <ABIcon
       v-if="dateInputValue"
       class="ab-datetime-picker__icon"

@@ -2,18 +2,39 @@
   display: flex;
   justify-content: flex-start;
   align-items: center;
-  gap: var(--input-horizontal-padding, 12px);
   border: var(--input-border-size, 1px) solid var(--input-border-color, black);
   border-radius: var(--input-border-radius, 0);
   background-color: var(--input-background-color, $white);
-  padding: var(--input-vertical-padding, 8px)
-    var(--input-horizontal-padding, 12px);
   overflow: hidden;
+
+  --ab-dt-gap: clamp(0px, 1vmin, var(--input-horizontal-padding, 12px));
+
+  gap: var(--ab-dt-gap);
+  padding: var(--input-vertical-padding, 8px)
+    clamp(2px, 1.25vmin + 2px, var(--input-horizontal-padding, 12px));
+
+  @supports (width: 1cqi) {
+    --ab-dt-gap: clamp(0px, 3cqi, var(--input-horizontal-padding, 12px));
+
+    padding: var(--input-vertical-padding, 8px)
+      clamp(2px, 4cqi, var(--input-horizontal-padding, 12px));
+  }
+
+  min-width: 0;
+  container-type: inline-size;
+
+  &:not(.ab-datetime-picker__wrapper--with-time) {
+    .ab-datetime-picker__input--date.ab-input {
+      flex: 1 1 0%;
+      width: 100%;
+    }
+  }
 }
 
 .ab-datetime-picker__icon.ab-icon {
   cursor: pointer;
   color: var(--input-text-color, $black);
+  flex-shrink: 0;
 
   &:hover {
     opacity: 0.7;
@@ -21,20 +42,43 @@
 }
 
 .ab-datetime-picker__input {
-  flex: 0;
+  flex: 0 1 auto;
+  min-width: 0;
 
   &.ab-input {
     border: none;
     width: auto;
+    min-width: 0;
+    max-width: 100%;
     padding: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   &--date.ab-input {
-    min-width: 11ch;
+    flex: 0 1 auto;
+    width: 11ch;
+    min-width: 0;
+    max-width: 100%;
+
+    @supports (field-sizing: content) {
+      width: auto;
+      field-sizing: content;
+    }
   }
 
   &--time.ab-input {
-    min-width: 5ch;
+    flex: 0 1 auto;
+    min-width: 0;
+    width: 8ch;
+    max-width: 12ch;
+
+    @supports (field-sizing: content) {
+      width: auto;
+      field-sizing: content;
+      max-width: 100%;
+    }
   }
 }
 

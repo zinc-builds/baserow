@@ -36,9 +36,7 @@ exports[`DateTimePickerElement > placeholder corresponds to date and time format
               value=""
             />
             <!--v-if-->
-            <div
-              class="flex-grow-1"
-            />
+            <!--v-if-->
             <!--v-if-->
           </div>
           
@@ -92,9 +90,7 @@ exports[`DateTimePickerElement > placeholder corresponds to date and time format
               value=""
             />
             <!--v-if-->
-            <div
-              class="flex-grow-1"
-            />
+            <!--v-if-->
             <!--v-if-->
           </div>
           
@@ -148,9 +144,7 @@ exports[`DateTimePickerElement > placeholder corresponds to date and time format
               value=""
             />
             <!--v-if-->
-            <div
-              class="flex-grow-1"
-            />
+            <!--v-if-->
             <!--v-if-->
           </div>
           
@@ -191,7 +185,7 @@ exports[`DateTimePickerElement > placeholder corresponds to date and time format
         >
           
           <div
-            class="ab-datetime-picker__wrapper"
+            class="ab-datetime-picker__wrapper ab-datetime-picker__wrapper--with-time"
           >
             <i
               class="ab-icon iconoir-calendar ab-datetime-picker__icon"
@@ -252,7 +246,7 @@ exports[`DateTimePickerElement > placeholder corresponds to date and time format
         >
           
           <div
-            class="ab-datetime-picker__wrapper"
+            class="ab-datetime-picker__wrapper ab-datetime-picker__wrapper--with-time"
           >
             <i
               class="ab-icon iconoir-calendar ab-datetime-picker__icon"
@@ -313,7 +307,7 @@ exports[`DateTimePickerElement > placeholder corresponds to date and time format
         >
           
           <div
-            class="ab-datetime-picker__wrapper"
+            class="ab-datetime-picker__wrapper ab-datetime-picker__wrapper--with-time"
           >
             <i
               class="ab-icon iconoir-calendar ab-datetime-picker__icon"
@@ -374,7 +368,7 @@ exports[`DateTimePickerElement > placeholder corresponds to date and time format
         >
           
           <div
-            class="ab-datetime-picker__wrapper"
+            class="ab-datetime-picker__wrapper ab-datetime-picker__wrapper--with-time"
           >
             <i
               class="ab-icon iconoir-calendar ab-datetime-picker__icon"
@@ -435,7 +429,7 @@ exports[`DateTimePickerElement > placeholder corresponds to date and time format
         >
           
           <div
-            class="ab-datetime-picker__wrapper"
+            class="ab-datetime-picker__wrapper ab-datetime-picker__wrapper--with-time"
           >
             <i
               class="ab-icon iconoir-calendar ab-datetime-picker__icon"
@@ -496,7 +490,7 @@ exports[`DateTimePickerElement > placeholder corresponds to date and time format
         >
           
           <div
-            class="ab-datetime-picker__wrapper"
+            class="ab-datetime-picker__wrapper ab-datetime-picker__wrapper--with-time"
           >
             <i
               class="ab-icon iconoir-calendar ab-datetime-picker__icon"
